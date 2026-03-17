@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>究極フリーキック</title>
+<style>
+body { margin: 0; overflow: hidden; background: #87ceeb; }
+#info {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  color: white;
+}
+</style>
+</head>
+<body>
+<div id="info">ドラッグでシュート（予測軌道あり）</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+
+<script>
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+camera.position.set(0,5,15);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// ライト
+const light = new THREE.DirectionalLight(0xffffff,1);
+light.position.set(10,10,10);
+scene.add(light);
+
+// 地面
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(50,50),
+  new THREE.MeshStandardMaterial({color:0x228B22})
+);
+ground.rotation.x = -Math.PI/2;
+scene.add(ground);
+
+// ゴール枠
+const goal = new THREE.Mesh(
+  new THREE.BoxGeometry(6,3,0.2),
+  new THREE.MeshStandardMaterial({color:0xffffff})
+);
+goal.position.set(0,1.5,-10);
+scene.add(goal);
+
+// ===== ネット =====
+const netGeo = new THREE.PlaneGeometry(6,3,20,10);
+const netMat = new THREE.MeshBasicMaterial({color:0xffffff, wireframe:true});
+const net = new THREE.Mesh(netGeo, netMat);
+net.position.set(0,1.5,-10.2);
+scene.add(net);
+
+// 揺れ用データ
+const netOriginal = netGeo.attributes.position.array.slice();
+
+// ボール
+const ball = new THREE.Mesh(
+  new THREE.SphereGeometry(0.5,32,32),
+  new THREE.MeshStandardMaterial({color:0xffffff})
+);
+ball.position.set(0,0.5,5);
+scene.add(ball);
+
+// キーパー
+const keeper = new THREE.Mesh(
+  new THREE.BoxGeometry(1,2,0.5),
+  new THREE.MeshStandardMaterial({color:0xffff00})
+);
+keeper.position.set(0,1,-9.5);
+scene.add(keeper);
+let keeperDir=0.05;
+
+// 壁
+const wall=[];
+for(let i=-1;i<=1;i++){
+  let p=new THREE.Mesh(
+    new THREE.BoxGeometry(0.7,2,0.5),
+    new THREE.MeshStandardMaterial({color:0xff0000})
+  );
+  p.position.set(i*1.2,1,-5);
+  scene.add(p);
+  wall.push(p);
+}
+
+// 物理
+let velocity=new THREE.Vector3();
+let spin=0;
+let shooting=false;
+
+// 軌道
+let guideLine, guidePoints=[];
+
+// 操作
+let start=null;
+
+addEventListener("mousedown",e=>{
+  start={x:e.clientX,y:e.clientY};
+});
+
+addEventListener("mousemove",e=>{
+  if(!start)return;
+
+  let dx=e.clientX-start.x;
+  let dy=e.clientY-start.y;
+
+  // 仮のシミュレーション
+  let v=new THREE.Vector3(dx*0.02, dy*-0.02, -1.8);
+  let pos=ball.position.clone();
+  guidePoints=[];
+
+  for(let i=0;i<60;i++){
+    v.y -= 0.012;
+    v.multiplyScalar(0.995);
+    v.x += dx*0.002 * v.z * -0.02;
+
+    pos=pos.clone().add(v);
+    guidePoints.push(pos.clone());
+  }
+
+  drawGuide();
+});
+
+addEventListener("mouseup",e=>{
+  if(!start)return;
+
+  let dx=e.clientX-start.x;
+  let dy=e.clientY-start.y;
+
+  velocity.set(dx*0.02, dy*-0.02, -1.8);
+  spin=dx*0.002;
+
+  shooting=true;
+  start=null;
+
+  if(guideLine) scene.remove(guideLine);
+});
+
+// ガイド描画
+function drawGuide(){
+  if(guideLine) scene.remove(guideLine);
+  const geo=new THREE.BufferGeometry().setFromPoints(guidePoints);
+  const mat=new THREE.LineBasicMaterial({color:0x00ffff});
+  guideLine=new THREE.Line(geo,mat);
+  scene.add(guideLine);
+}
+
+// ネット揺れ
+function shakeNet(){
+  const pos=net.geometry.attributes.position.array;
+  for(let i=0;i<pos.length;i+=3){
+    pos[i+2] = netOriginal[i+2] + Math.random()*0.5;
+  }
+  net.geometry.attributes.position.needsUpdate=true;
+
+  setTimeout(()=>{
+    net.geometry.attributes.position.array.set(netOriginal);
+    net.geometry.attributes.position.needsUpdate=true;
+  },200);
+}
+
+// アニメーション
+function animate(){
+  requestAnimationFrame(animate);
+
+  keeper.position.x+=keeperDir;
+  if(Math.abs(keeper.position.x)>2.5) keeperDir*=-1;
+
+  if(shooting){
+    velocity.y -= 0.012;
+    velocity.multiplyScalar(0.995);
+    velocity.x += spin * velocity.z * -0.02;
+
+    ball.position.add(velocity);
+
+    // 壁
+    for(let p of wall){
+      if(
+        Math.abs(ball.position.x-p.position.x)<0.7 &&
+        Math.abs(ball.position.y-p.position.y)<1 &&
+        Math.abs(ball.position.z-p.position.z)<0.7
+      ){
+        alert("壁！");
+        reset();
+      }
+    }
+
+    // キーパー
+    if(
+      Math.abs(ball.position.x-keeper.position.x)<1 &&
+      Math.abs(ball.position.y-keeper.position.y)<1 &&
+      Math.abs(ball.position.z-keeper.position.z)<0.7
+    ){
+      alert("セーブ！");
+      reset();
+    }
+
+    // ゴール
+    if(
+      ball.position.z<-9.8 &&
+      Math.abs(ball.position.x)<3 &&
+      ball.position.y>0 &&
+      ball.position.y<3
+    ){
+      shakeNet();
+      setTimeout(()=>alert("ゴール！！⚽"),100);
+      reset();
+    }
+
+    if(ball.position.y<0) reset();
+  }
+
+  renderer.render(scene,camera);
+}
+
+function reset(){
+  ball.position.set(0,0.5,5);
+  velocity.set(0,0,0);
+  shooting=false;
+}
+
+animate();
+
+// リサイズ
+addEventListener("resize",()=>{
+  renderer.setSize(innerWidth,innerHeight);
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+});
+</script>
+</body>
+</html>
